@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import products, stock, supplies
 from app.core.database import Base, engine
 from app.models import models
 
@@ -17,7 +18,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Restaurant Stock Control API",
     description="Система мониторинга остатков, сроков годности и стоп-листов",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -28,6 +29,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(products.router)
+app.include_router(supplies.router)
+app.include_router(stock.router)
 
 
 @app.get("/health", tags=["Система"])
