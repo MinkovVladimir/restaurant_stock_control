@@ -114,3 +114,61 @@ body {
     color: $emerald-text !important;
   }
 }
+.panel-card {
+  background: $bg-surface;
+  border: 1px solid $card-border;
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.dark-input {
+  background-color: #0b111e !important;
+  border: 1px solid #263244 !important;
+  color: #f3f4f6 !important;
+  border-radius: 10px !important;
+  padding: 8px 12px !important;
+  font-size: 14px !important;
+  transition: border-color 0.2s ease !important;
+
+  &:focus {
+    outline: none !important;
+    border-color: #10b981 !important;
+  }
+}
+
+.data-table-wrap {
+  overflow-x: auto;
+  border: 1px solid $card-border;
+  border-radius: 12px;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+
+  th,
+  td {
+    padding: 12px 14px;
+    text-align: left;
+    border-bottom: 1px solid #1a2436;
+  }
+
+  th {
+    background: #0d1424;
+    color: #9ca3af;
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  tbody tr:hover {
+    background: rgba(22, 31, 51, 0.7);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+}
