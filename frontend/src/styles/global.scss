@@ -1,0 +1,116 @@
+$bg-page: #090d16;
+$bg-surface: #111827;
+$bg-elevated: #161f33;
+$card-border: #1f2937;
+$text-muted: #9ca3af;
+$accent-indigo: #4f46e5;
+$emerald-soft: #064e3b;
+$emerald-text: #6ee7b7;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: $bg-page;
+  color: #f3f4f6;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 15% 0%, rgba(79, 70, 229, 0.14), transparent 45%),
+    radial-gradient(circle at 85% 10%, rgba(5, 150, 105, 0.09), transparent 40%),
+    $bg-page;
+}
+
+.app-topbar {
+  background: rgba(17, 24, 39, 0.88);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid $card-border;
+}
+
+.app-content {
+  flex: 1;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 28px 18px;
+}
+
+.hero-card {
+  background: linear-gradient(145deg, #111827 0%, #0d1322 100%);
+  border: 1px solid $card-border;
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.module-card {
+  background: $bg-surface;
+  border: 1px solid $card-border;
+  border-radius: 16px;
+  padding: 22px;
+  transition: transform 0.22s ease, border-color 0.22s ease, background-color 0.22s ease;
+
+  &:hover {
+    transform: translateY(-2px);
+    border-color: rgba(16, 185, 129, 0.4);
+    background: $bg-elevated;
+  }
+}
+
+.nav-btn {
+  transition: background-color 0.22s ease, color 0.22s ease, border-color 0.22s ease !important;
+
+  &:hover {
+    background-color: rgba(6, 78, 59, 0.45) !important;
+    color: $emerald-text !important;
+  }
+}
+
+.nav-btn--active {
+  background-color: #3730a3 !important;
+  color: #eef2ff !important;
+
+  &:hover {
+    background-color: #064e3b !important;
+    color: $emerald-text !important;
+  }
+}
+
+.action-primary-btn {
+  background-color: #3730a3 !important;
+  color: #f8fafc !important;
+  transition: background-color 0.24s ease, color 0.24s ease, transform 0.2s ease !important;
+
+  &:hover {
+    background-color: #064e3b !important;
+    color: $emerald-text !important;
+  }
+}
+
+.action-secondary-btn {
+  background-color: transparent !important;
+  border-color: #263244 !important;
+  color: #d1d5db !important;
+  transition: background-color 0.24s ease, color 0.24s ease, border-color 0.24s ease !important;
+
+  &:hover {
+    background-color: rgba(6, 78, 59, 0.35) !important;
+    border-color: #047857 !important;
+    color: $emerald-text !important;
+  }
+}
+
+.link-emerald-btn {
+  color: #93c5fd !important;
+  transition: color 0.22s ease !important;
+
+  &:hover {
+    color: $emerald-text !important;
+  }
+}
