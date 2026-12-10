@@ -12,6 +12,7 @@ from app.models.models import (
     DishIngredient,
     Order,
     OrderItem,
+    Product,
     ProductBatch,
     StockMovement,
 )
@@ -21,6 +22,9 @@ from app.schemas.schemas import (
     OrderCreate,
     OrderItemResponse,
     OrderResponse,
+    StockAlertResponse,
+    SupplyRecommendationResponse,
+    WriteOffResponse,
 )
 
 
@@ -220,3 +224,198 @@ def serialize_order(order: Order) -> OrderResponse:
         created_at=order.created_at,
         items=items_resp,
     )
+    
+async def write_off_expired_batches(db: AsyncSession) -> WriteOffResponse:
+    now = datetime.now(timezone.utc)
+    result = await db.scalars(
+        select(ProductBatch)
+        .where(
+            ProductBatch.is_written_off.is_(False),
+            ProductBatch.remaining_quantity > 0,
+            ProductBatch.expires_at <= now,
+        )
+        .with_for_update()
+    )
+    expired_batches = result.all()
+
+    total_qty = 0.0
+    for batch in expired_batches:
+        total_qty += batch.remaining_quantity
+        db.add(
+            StockMovement(
+                batch_id=batch.id,
+                order_id=None,
+                movement_type="expired_write_off",
+                quantity=round(batch.remaining_quantity, 3),
+            )
+        )
+        batch.remaining_quantity = 0.0
+        batch.is_written_off = True
+
+    await db.commit()
+    return WriteOffResponse(
+        written_off_batches_count=len(expired_batches),
+        total_written_off_quantity=round(total_qty, 3),
+    )
+
+
+async def get_stock_alerts(
+    db: AsyncSession, hours_threshold: int = 24
+) -> list[StockAlertResponse]:
+    now = datetime.now(timezone.utc)
+    alerts: list[StockAlertResponse] = []
+
+    batches_result = await db.scalars(
+        select(ProductBatch)
+        .where(
+            ProductBatch.is_written_off.is_(False),
+            ProductBatch.remaining_quantity > 0,
+        )
+        .options(
+            selectinload(ProductBatch.product),
+            selectinload(ProductBatch.supply),
+        )
+        .order_by(ProductBatch.expires_at.asc())
+    )
+
+    available_by_product: dict[int, float] = defaultdict(float)
+
+    for batch in batches_result.all():
+        remaining_hours = round((batch.expires_at - now).total_seconds() / 3600, 2)
+        if remaining_hours <= 0:
+            alerts.append(
+                StockAlertResponse(
+                    alert_type="expired",
+                    severity="critical",
+                    product_id=batch.product_id,
+                    product_name=batch.product.name,
+                    batch_id=batch.id,
+                    supply_number=batch.supply.supply_number,
+                    quantity=round(batch.remaining_quantity, 3),
+                    unit=batch.product.unit,
+                    remaining_hours=remaining_hours,
+                    message=(
+                        f"Партия {batch.supply.supply_number} ({batch.product.name}, "
+                        f"{batch.remaining_quantity} {batch.product.unit}) просрочена и требует списания"
+                    ),
+                )
+            )
+        else:
+            available_by_product[batch.product_id] += batch.remaining_quantity
+            if remaining_hours <= hours_threshold:
+                alerts.append(
+                    StockAlertResponse(
+                        alert_type="expiring_soon",
+                        severity="warning",
+                        product_id=batch.product_id,
+                        product_name=batch.product.name,
+                        batch_id=batch.id,
+                        supply_number=batch.supply.supply_number,
+                        quantity=round(batch.remaining_quantity, 3),
+                        unit=batch.product.unit,
+                        remaining_hours=remaining_hours,
+                        message=(
+                            f"Партия {batch.supply.supply_number} ({batch.product.name}, "
+                            f"{batch.remaining_quantity} {batch.product.unit}) истекает через "
+                            f"{remaining_hours} ч — использовать в первую очередь (FEFO)"
+                        ),
+                    )
+                )
+
+    products_result = await db.scalars(select(Product).order_by(Product.id))
+    for product in products_result.all():
+        avail = round(available_by_product.get(product.id, 0.0), 3)
+        if avail < product.min_stock_threshold:
+            alerts.append(
+                StockAlertResponse(
+                    alert_type="low_stock",
+                    severity="warning",
+                    product_id=product.id,
+                    product_name=product.name,
+                    quantity=avail,
+                    unit=product.unit,
+                    message=(
+                        f"Низкий остаток: {product.name} ({avail} {product.unit} "
+                        f"при минимальном пороге {product.min_stock_threshold} {product.unit})"
+                    ),
+                )
+            )
+
+    severity_order = {"critical": 0, "warning": 1}
+    alerts.sort(key=lambda a: severity_order.get(a.severity, 2))
+    return alerts
+
+
+async def analyze_supply_recommendations(
+    db: AsyncSession,
+) -> list[SupplyRecommendationResponse]:
+    now = datetime.now(timezone.utc)
+    result = await db.scalars(
+        select(Product)
+        .options(
+            selectinload(Product.batches),
+            selectinload(Product.dish_ingredients).selectinload(DishIngredient.dish),
+        )
+        .order_by(Product.id)
+    )
+    recommendations: list[SupplyRecommendationResponse] = []
+
+    for product in result.all():
+        available = 0.0
+        expiring_soon = 0.0
+
+        for batch in product.batches:
+            if batch.is_written_off or batch.remaining_quantity <= 0:
+                continue
+            remaining_hours = (batch.expires_at - now).total_seconds() / 3600
+            if remaining_hours > 0:
+                available += batch.remaining_quantity
+                if remaining_hours <= 24:
+                    expiring_soon += batch.remaining_quantity
+
+        available = round(available, 3)
+        expiring_soon = round(expiring_soon, 3)
+        projected_available = round(available - expiring_soon, 3)
+
+        dependent_dishes = sorted({di.dish.name for di in product.dish_ingredients})
+        menu_round_need = sum(
+            di.quantity_required for di in product.dish_ingredients
+        )
+        target_stock = max(product.min_stock_threshold * 1.5, menu_round_need * 3)
+
+        urgency: str | None = None
+        reason: str | None = None
+
+        if available < product.min_stock_threshold:
+            urgency = "high"
+            reason = "Текущий свежий остаток ниже минимального порога"
+        elif product.min_stock_threshold > 0 and projected_available < product.min_stock_threshold:
+            urgency = "medium"
+            reason = "После истечения срока годности ближайших партий остаток опустится ниже минимального порога"
+        elif menu_round_need > 0 and available < menu_round_need:
+            urgency = "medium"
+            reason = "Недостаточно запаса для приготовления всех позиций меню с этим ингредиентом"
+
+        if urgency and reason:
+            recommended_qty = round(max(target_stock - projected_available, 0.0), 2)
+            if recommended_qty > 0:
+                recommendations.append(
+                    SupplyRecommendationResponse(
+                        product_id=product.id,
+                        product_name=product.name,
+                        unit=product.unit,
+                        available_quantity=available,
+                        expiring_soon_quantity=expiring_soon,
+                        projected_available_quantity=projected_available,
+                        min_stock_threshold=product.min_stock_threshold,
+                        recommended_order_quantity=recommended_qty,
+                        urgency=urgency,
+                        reason=reason,
+                        dependent_dishes=dependent_dishes,
+                    )
+                )
+
+    urgency_order = {"high": 0, "medium": 1}
+    recommendations.sort(key=lambda r: (urgency_order.get(r.urgency, 2), r.product_id))
+    return recommendations
+

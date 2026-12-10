@@ -120,3 +120,35 @@ class OrderResponse(BaseModel):
     total_price: float
     created_at: datetime
     items: list[OrderItemResponse]
+    
+    
+class WriteOffResponse(BaseModel):
+    written_off_batches_count: int
+    total_written_off_quantity: float
+
+
+class StockAlertResponse(BaseModel):
+    alert_type: str
+    severity: str
+    product_id: int
+    product_name: str
+    batch_id: int | None = None
+    supply_number: str | None = None
+    quantity: float
+    unit: str
+    remaining_hours: float | None = None
+    message: str
+
+
+class SupplyRecommendationResponse(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    available_quantity: float
+    expiring_soon_quantity: float
+    projected_available_quantity: float
+    min_stock_threshold: float
+    recommended_order_quantity: float
+    urgency: str
+    reason: str
+    dependent_dishes: list[str]
