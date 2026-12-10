@@ -63,3 +63,92 @@ class ProductStockResponse(BaseModel):
     active_batches_count: int
     needs_restock: bool
     recommended_order_quantity: float
+    
+    
+class DishIngredientCreate(BaseModel):
+    product_id: int
+    quantity_required: float = Field(gt=0)
+
+
+class DishCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    price: float = Field(gt=0)
+    ingredients: list[DishIngredientCreate] = Field(min_length=1)
+
+
+class DishIngredientResponse(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    quantity_required: float
+    available_quantity: float
+    is_enough: bool
+
+
+class DishResponse(BaseModel):
+    id: int
+    name: str
+    price: float
+    is_available: bool
+    max_portions: int
+    missing_ingredients: list[str]
+    ingredients: list[DishIngredientResponse]
+
+
+class OrderItemCreate(BaseModel):
+    dish_id: int
+    quantity: int = Field(gt=0)
+
+
+class OrderCreate(BaseModel):
+    order_number: str = Field(min_length=1, max_length=100)
+    items: list[OrderItemCreate] = Field(min_length=1)
+
+
+class OrderItemResponse(BaseModel):
+    dish_id: int
+    dish_name: str
+    quantity: int
+    price_per_unit: float
+    subtotal: float
+
+
+class OrderResponse(BaseModel):
+    id: int
+    order_number: str
+    status: str
+    total_price: float
+    created_at: datetime
+    items: list[OrderItemResponse]
+    
+    
+class WriteOffResponse(BaseModel):
+    written_off_batches_count: int
+    total_written_off_quantity: float
+
+
+class StockAlertResponse(BaseModel):
+    alert_type: str
+    severity: str
+    product_id: int
+    product_name: str
+    batch_id: int | None = None
+    supply_number: str | None = None
+    quantity: float
+    unit: str
+    remaining_hours: float | None = None
+    message: str
+
+
+class SupplyRecommendationResponse(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    available_quantity: float
+    expiring_soon_quantity: float
+    projected_available_quantity: float
+    min_stock_threshold: float
+    recommended_order_quantity: float
+    urgency: str
+    reason: str
+    dependent_dishes: list[str]

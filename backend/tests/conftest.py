@@ -24,17 +24,23 @@ async def prepare_test_database():
 
 
 @pytest_asyncio.fixture
-async def client():
+async def db_session():
     test_engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
     session_maker = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as session:
+        yield session
 
+    await test_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(db_session):
     async def override_get_db():
-        async with session_maker() as session:
-            yield session
+        yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
 
@@ -43,4 +49,3 @@ async def client():
         yield ac
 
     app.dependency_overrides.clear()
-    await test_engine.dispose()

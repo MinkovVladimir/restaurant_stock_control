@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -8,7 +8,18 @@ from sqlalchemy.orm import selectinload
 from app.api.supplies import _serialize_batch
 from app.core.database import get_db
 from app.models.models import Product, ProductBatch
-from app.schemas.schemas import BatchResponse, ProductStockResponse
+from app.schemas.schemas import (
+    BatchResponse,
+    ProductStockResponse,
+    StockAlertResponse,
+    SupplyRecommendationResponse,
+    WriteOffResponse,
+)
+from app.services.inventory_service import (
+    analyze_supply_recommendations,
+    get_stock_alerts,
+    write_off_expired_batches,
+)
 
 router = APIRouter(prefix="/api/stock", tags=["Склад и сроки годности"])
 
@@ -70,7 +81,11 @@ async def get_stock_summary(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/batches", response_model=list[BatchResponse])
-async def get_batches(include_empty: bool = False, db: AsyncSession = Depends(get_db)):
+async def get_batches(
+    include_empty: bool = False,
+    status_filter: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
     now = datetime.now(timezone.utc)
     query = (
         select(ProductBatch)
@@ -84,10 +99,49 @@ async def get_batches(include_empty: bool = False, db: AsyncSession = Depends(ge
         query = query.where(ProductBatch.remaining_quantity > 0)
 
     result = await db.scalars(query)
+    batches = [_serialize_batch(b, b.supply.supply_number, now) for b in result.all()]
+    if status_filter:
+        return [b for b in batches if b.status == status_filter]
+    return batches
+
+
+@router.get("/expiring", response_model=list[BatchResponse])
+async def get_expiring_batches(
+    hours: int = Query(default=24, gt=0),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    deadline = now + timedelta(hours=hours)
+    result = await db.scalars(
+        select(ProductBatch)
+        .where(
+            ProductBatch.is_written_off.is_(False),
+            ProductBatch.remaining_quantity > 0,
+            ProductBatch.expires_at > now,
+            ProductBatch.expires_at <= deadline,
+        )
+        .options(
+            selectinload(ProductBatch.product),
+            selectinload(ProductBatch.supply),
+        )
+        .order_by(ProductBatch.expires_at.asc())
+    )
     return [_serialize_batch(b, b.supply.supply_number, now) for b in result.all()]
 
 
-@router.get("/recommendations", response_model=list[ProductStockResponse])
+@router.get("/alerts", response_model=list[StockAlertResponse])
+async def list_stock_alerts(
+    hours: int = Query(default=24, gt=0),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_stock_alerts(db, hours_threshold=hours)
+
+
+@router.get("/recommendations", response_model=list[SupplyRecommendationResponse])
 async def get_restock_recommendations(db: AsyncSession = Depends(get_db)):
-    stock = await get_stock_summary(db)
-    return [item for item in stock if item.needs_restock]
+    return await analyze_supply_recommendations(db)
+
+
+@router.post("/write-off-expired", response_model=WriteOffResponse)
+async def trigger_expired_write_off(db: AsyncSession = Depends(get_db)):
+    return await write_off_expired_batches(db)
