@@ -152,3 +152,28 @@ class SupplyRecommendationResponse(BaseModel):
     urgency: str
     reason: str
     dependent_dishes: list[str]
+    
+class HotOfferIngredientDetail(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    batch_id: int
+    supply_number: str
+    batch_remaining_quantity: float
+    quantity_required: float
+    portions_to_clear_batch: float
+    remaining_hours: float
+    dishes_using_product_count: int
+    ingredient_score: float
+
+
+class HotOfferResponse(BaseModel):
+    dish_id: int
+    dish_name: str
+    price: float
+    max_portions: int
+    priority_score: float
+    priority_level: str
+    recommendation_reason: str
+    reasons: list[str]
+    expiring_ingredients: list[HotOfferIngredientDetail]

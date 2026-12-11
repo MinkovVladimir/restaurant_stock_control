@@ -1,15 +1,16 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.models.models import Dish, DishIngredient, Product
-from app.schemas.schemas import DishCreate, DishResponse
+from app.schemas.schemas import DishCreate, DishResponse, HotOfferResponse
 from app.services.inventory_service import (
     build_dish_response,
+    calculate_hot_offers,
     get_available_quantities_map,
 )
 
@@ -84,3 +85,10 @@ async def list_dishes(db: AsyncSession = Depends(get_db)):
 async def get_stop_list(db: AsyncSession = Depends(get_db)):
     dishes = await list_dishes(db)
     return [dish for dish in dishes if not dish.is_available]
+
+@router.get("/hot-offers", response_model=list[HotOfferResponse])
+async def get_hot_offers(
+    hours: int = Query(default=48, gt=0),
+    db: AsyncSession = Depends(get_db),
+):
+    return await calculate_hot_offers(db, hours_threshold=hours)

@@ -16,9 +16,12 @@ from app.models.models import (
     ProductBatch,
     StockMovement,
 )
+
 from app.schemas.schemas import (
     DishIngredientResponse,
     DishResponse,
+    HotOfferIngredientDetail,
+    HotOfferResponse,
     OrderCreate,
     OrderItemResponse,
     OrderResponse,
@@ -419,3 +422,135 @@ async def analyze_supply_recommendations(
     recommendations.sort(key=lambda r: (urgency_order.get(r.urgency, 2), r.product_id))
     return recommendations
 
+
+async def calculate_hot_offers(
+    db: AsyncSession, hours_threshold: int = 48
+) -> list[HotOfferResponse]:
+    now = datetime.now(timezone.utc)
+
+    dishes_result = await db.scalars(
+        select(Dish)
+        .options(selectinload(Dish.ingredients).selectinload(DishIngredient.product))
+        .order_by(Dish.id)
+    )
+    dishes = dishes_result.all()
+
+    batches_result = await db.scalars(
+        select(ProductBatch)
+        .where(
+            ProductBatch.is_written_off.is_(False),
+            ProductBatch.remaining_quantity > 0,
+            ProductBatch.expires_at > now,
+        )
+        .options(selectinload(ProductBatch.supply))
+        .order_by(ProductBatch.expires_at.asc())
+    )
+    active_batches = batches_result.all()
+
+    available_map: dict[int, float] = defaultdict(float)
+    batches_by_product: dict[int, list[ProductBatch]] = defaultdict(list)
+    for batch in active_batches:
+        available_map[batch.product_id] += batch.remaining_quantity
+        batches_by_product[batch.product_id].append(batch)
+
+    available_map = {pid: round(qty, 3) for pid, qty in available_map.items()}
+
+    available_dishes: list[tuple[Dish, DishResponse]] = []
+    product_dishes_map: dict[int, list[str]] = defaultdict(list)
+
+    for dish in dishes:
+        dish_resp = build_dish_response(dish, available_map)
+        if dish_resp.is_available:
+            available_dishes.append((dish, dish_resp))
+            for ing in dish.ingredients:
+                product_dishes_map[ing.product_id].append(dish.name)
+
+    hot_offers: list[HotOfferResponse] = []
+
+    for dish, dish_resp in available_dishes:
+        expiring_details: list[HotOfferIngredientDetail] = []
+        reasons: list[str] = []
+
+        for ing in dish.ingredients:
+            dish_names_for_product = product_dishes_map[ing.product_id]
+            usage_count = max(1, len(dish_names_for_product))
+            exclusivity_multiplier = 1.0 + (1.0 / usage_count)
+            other_dishes = [
+                name for name in dish_names_for_product if name != dish.name
+            ]
+
+            for batch in batches_by_product[ing.product_id]:
+                remaining_hours = (batch.expires_at - now).total_seconds() / 3600
+                if 0 < remaining_hours <= hours_threshold:
+                    urgency_points = (
+                        (hours_threshold - remaining_hours) / hours_threshold
+                    ) * 40.0
+                    portions_to_clear = (
+                        batch.remaining_quantity / ing.quantity_required
+                    )
+                    volume_points = min(10.0, portions_to_clear * 2.5)
+                    ingredient_score = round(
+                        (urgency_points + volume_points) * exclusivity_multiplier, 2
+                    )
+
+                    expiring_details.append(
+                        HotOfferIngredientDetail(
+                            product_id=ing.product_id,
+                            product_name=ing.product.name,
+                            unit=ing.product.unit,
+                            batch_id=batch.id,
+                            supply_number=batch.supply.supply_number,
+                            batch_remaining_quantity=round(batch.remaining_quantity, 3),
+                            quantity_required=ing.quantity_required,
+                            portions_to_clear_batch=round(portions_to_clear, 2),
+                            remaining_hours=round(remaining_hours, 2),
+                            dishes_using_product_count=usage_count,
+                            ingredient_score=ingredient_score,
+                        )
+                    )
+
+                    if not other_dishes:
+                        usage_text = "используется только в этом блюде"
+                    else:
+                        usage_text = (
+                            f"также используется в блюдах: {', '.join(other_dishes)}"
+                        )
+
+                    reasons.append(
+                        f"Продукт «{ing.product.name}» (партия {batch.supply.supply_number}, "
+                        f"остаток {round(batch.remaining_quantity, 3)} {ing.product.unit}) "
+                        f"истекает через {round(remaining_hours, 1)} ч; расход "
+                        f"{ing.quantity_required} {ing.product.unit}/порц. ({usage_text})"
+                    )
+
+        if not expiring_details:
+            continue
+
+        expiring_details.sort(key=lambda d: d.ingredient_score, reverse=True)
+        primary_score = expiring_details[0].ingredient_score
+        secondary_bonus = sum(d.ingredient_score for d in expiring_details[1:]) * 0.2
+        priority_score = round(min(100.0, primary_score + secondary_bonus), 2)
+
+        if priority_score >= 65.0:
+            priority_level = "high"
+        elif priority_score >= 35.0:
+            priority_level = "medium"
+        else:
+            priority_level = "low"
+
+        hot_offers.append(
+            HotOfferResponse(
+                dish_id=dish.id,
+                dish_name=dish.name,
+                price=dish.price,
+                max_portions=dish_resp.max_portions,
+                priority_score=priority_score,
+                priority_level=priority_level,
+                recommendation_reason="; ".join(reasons),
+                reasons=reasons,
+                expiring_ingredients=expiring_details,
+            )
+        )
+
+    hot_offers.sort(key=lambda item: (-item.priority_score, item.dish_id))
+    return hot_offers
