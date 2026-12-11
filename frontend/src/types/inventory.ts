@@ -32,3 +32,42 @@ export type StockSummaryRow = {
   batchesCount: number;
   nearestExpiresAt: string;
 };
+
+export type DishIngredient = {
+  productId: string;
+  productName: string;
+  amountPerPortion: number;
+};
+
+export type Dish = {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  ingredients: DishIngredient[];
+};
+
+export type OrderItem = {
+  dishId: string;
+  dishName: string;
+  portions: number;
+  pricePerPortion: number;
+};
+
+export type WriteOffLog = {
+  batchId: string;
+  deliveryNumber: string;
+  productName: string;
+  quantityDeducted: number;
+  expiresAt: string;
+};
+
+export type OrderRecord = {
+  id: string;
+  orderNumber: string;
+  tableNumber: string;
+  createdAt: string;
+  items: OrderItem[];
+  totalAmount: number;
+  writeOffs: WriteOffLog[];
+};
