@@ -2,7 +2,6 @@ services:
   db:
     image: postgres:16-alpine
     container_name: restaurant_db
-    restart: always
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -12,7 +11,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d restaurant_db"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -20,16 +19,23 @@ services:
   backend:
     build: ./backend
     container_name: restaurant_backend
-    restart: always
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/restaurant_db
+    volumes:
+      - ./backend:/app
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/restaurant_db
+
+  frontend:
+    build: ./frontend
+    container_name: restaurant_frontend
     ports:
-      - "8000:8000"
-    volumes:
-      - ./backend:/app
+      - "3000:80"
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:
