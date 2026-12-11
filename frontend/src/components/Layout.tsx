@@ -1,54 +1,105 @@
-import { Box, Flex, Heading, HStack, Button, Badge } from '@chakra-ui/react';
-import { Link, useLocation } from 'react-router-dom';
+import React from 'react';
+import { Box, Flex, HStack, Text, Container } from '@chakra-ui/react';
+import { NavLink } from 'react-router-dom';
 
 const navItems = [
-  { path: '/', label: 'Обзор' },
-  { path: '/deliveries', label: 'Поставки и остатки' },
-  { path: '/orders', label: 'Заказы и стоп-лист' },
-  { path: '/monitoring', label: 'Сроки годности' },
-  { path: '/hot-offers', label: 'Горячие предложения' },
-  { path: '/analytics', label: 'Аналитика и события' },
+  { to: '/', label: 'Обзор смены' },
+  { to: '/deliveries', label: 'Поставки и склад' },
+  { to: '/orders', label: 'Зал и стоп-лист' },
+  { to: '/monitoring', label: 'Сроки годности' },
+  { to: '/hot-offers', label: 'Меню дня' },
+  { to: '/analytics', label: 'Аналитика' },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { pathname } = useLocation();
-
   return (
-    <Box className="app-shell">
-      <Box className="app-topbar" px={6} py={3}>
-        <Flex maxW="1280px" mx="auto" align="center" justify="space-between" wrap="wrap" gap={4}>
-          <HStack gap={3}>
-            <Heading size="md" color="gray.100">
-              ФЛАГМАН
-            </Heading>
-            <Badge bg="rgba(6, 78, 59, 0.4)" color="#6ee7b7" borderWidth="1px" borderColor="rgba(16, 185, 129, 0.25)">
-              Учёт и стоп-листы
-            </Badge>
-          </HStack>
+    <Box minH="100vh" display="flex" flexDirection="column">
+      <Box
+        as="header"
+        bg="rgba(11, 17, 30, 0.92)"
+        backdropFilter="blur(10px)"
+        borderBottomWidth="1px"
+        borderColor="#1f2937"
+        position="sticky"
+        top={0}
+        zIndex={20}
+      >
+        <Container maxW="1280px" py={3}>
+          <Flex justify="space-between" align="center" wrap="wrap" gap={4}>
+            <HStack gap={3}>
+              <Flex
+                w="36px"
+                h="36px"
+                borderRadius="10px"
+                bg="rgba(16, 185, 129, 0.14)"
+                borderWidth="1px"
+                borderColor="rgba(16, 185, 129, 0.35)"
+                align="center"
+                justify="center"
+                color="#6ee7b7"
+                fontWeight="700"
+                fontSize="16px"
+              >
+                Ф
+              </Flex>
+              <Box>
+                <HStack gap={2}>
+                  <Text fontWeight="700" fontSize="md" color="gray.50" letterSpacing="0.03em">
+                    ФЛАГМАН
+                  </Text>
+                  <Text
+                    fontSize="11px"
+                    px={2}
+                    py={0.5}
+                    borderRadius="6px"
+                    bg="rgba(55, 48, 163, 0.35)"
+                    color="#a5b4fc"
+                    fontWeight="600"
+                  >
+                    KITCHEN &amp; STOCK
+                  </Text>
+                </HStack>
+                <Text fontSize="xs" color="gray.400">
+                  Учёт кухни, склада и стоп-листов ресторана
+                </Text>
+              </Box>
+            </HStack>
 
-          <HStack gap={2} wrap="wrap">
-            {navItems.map((item) => {
-              const isActive = pathname === item.path;
-              return (
-                <Button
-                  key={item.path}
-                  asChild
-                  size="sm"
-                  variant="ghost"
-                  className={isActive ? 'nav-btn nav-btn--active' : 'nav-btn'}
-                  color={isActive ? '#eef2ff' : '#cbd5e1'}
+            <HStack gap={1.5} wrap="wrap">
+              {navItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  style={({ isActive }) => ({
+                    padding: '7px 13px',
+                    borderRadius: '10px',
+                    fontSize: '13px',
+                    fontWeight: isActive ? 600 : 500,
+                    color: isActive ? '#6ee7b7' : '#9ca3af',
+                    backgroundColor: isActive ? 'rgba(16, 185, 129, 0.14)' : 'transparent',
+                    border: isActive
+                      ? '1px solid rgba(16, 185, 129, 0.3)'
+                      : '1px solid transparent',
+                    transition: 'all 0.2s ease',
+                  })}
                 >
-                  <Link to={item.path}>{item.label}</Link>
-                </Button>
-              );
-            })}
-          </HStack>
-        </Flex>
+                  {item.label}
+                </NavLink>
+              ))}
+            </HStack>
+
+            <Box className="shift-pill" display={{ base: 'none', xl: 'inline-flex' }}>
+              <span className="live-dot" />
+              <span>Кухня открыта • FEFO активен</span>
+            </Box>
+          </Flex>
+        </Container>
       </Box>
 
-      <Box as="main" className="app-content">
+      <Container as="main" maxW="1280px" py={7} flex="1">
         {children}
-      </Box>
+      </Container>
     </Box>
   );
 }

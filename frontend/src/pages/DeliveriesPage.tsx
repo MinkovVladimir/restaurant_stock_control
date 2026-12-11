@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Heading,
@@ -10,13 +10,8 @@ import {
   Badge,
   Flex,
 } from '@chakra-ui/react';
-import { initialDeliveries } from '../data/mockDeliveries';
-import type {
-  DeliveryItemInput,
-  DeliveryRecord,
-  ProductBatch,
-  StockSummaryRow,
-} from '../types/inventory';
+import { useInventory } from '../context/InventoryContext';
+import type { DeliveryItemInput } from '../types/inventory';
 
 function calcExpiresAt(createdAt: string, shelfLifeDays: number): string {
   const base = createdAt ? new Date(createdAt) : new Date();
@@ -39,24 +34,24 @@ function getDaysLeft(expiresAt: string): number {
 
 export function DeliveriesPage() {
   const todayStr = new Date().toISOString().slice(0, 10);
+  const { deliveries, batches, stockSummary, addDelivery } = useInventory();
 
-  const [deliveries, setDeliveries] = useState<DeliveryRecord[]>(initialDeliveries);
   const [deliveryNumber, setDeliveryNumber] = useState('SUP-2026-049');
   const [createdAt, setCreatedAt] = useState(todayStr);
 
   const [draftItems, setDraftItems] = useState<DeliveryItemInput[]>([
     {
-      productId: 'prod-salmon',
-      productName: 'Филе лосося охлаждённое (кг)',
-      quantity: 6,
-      shelfLifeDays: 3,
+      productId: 'prod-truffle',
+      productName: 'Трюфельная паста (кг)',
+      quantity: 1.5,
+      shelfLifeDays: 10,
     },
   ]);
 
-  const [productId, setProductId] = useState('prod-mozzarella');
-  const [productName, setProductName] = useState('Сыр моцарелла (кг)');
+  const [productId, setProductId] = useState('prod-salmon');
+  const [productName, setProductName] = useState('Филе лосося охлаждённое (кг)');
   const [quantity, setQuantity] = useState(5);
-  const [shelfLifeDays, setShelfLifeDays] = useState(5);
+  const [shelfLifeDays, setShelfLifeDays] = useState(4);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleAddDraftItem = () => {
@@ -88,67 +83,13 @@ export function DeliveriesPage() {
       return;
     }
 
-    const newDelivery: DeliveryRecord = {
-      id: `del-${Date.now()}`,
-      deliveryNumber: deliveryNumber.trim(),
-      createdAt: createdAt || todayStr,
-      items: draftItems.map((item) => ({
-        ...item,
-        expiresAt: item.expiresAt || calcExpiresAt(createdAt || todayStr, item.shelfLifeDays),
-      })),
-    };
-
-    setDeliveries((prev) => [newDelivery, ...prev]);
+    const created = addDelivery(deliveryNumber.trim(), createdAt || todayStr, draftItems);
     setDraftItems([]);
     setDeliveryNumber(`SUP-2026-${Math.floor(100 + Math.random() * 899)}`);
-    setStatusMessage(`Поставка ${newDelivery.deliveryNumber} принята, партии зарегистрированы.`);
+    setStatusMessage(`Поставка ${created.deliveryNumber} принята, партии зарегистрированы.`);
   };
 
-  const batches = useMemo<ProductBatch[]>(() => {
-    const list: ProductBatch[] = [];
-    for (const del of deliveries) {
-      del.items.forEach((item, idx) => {
-        const expiresAt = item.expiresAt || calcExpiresAt(del.createdAt, item.shelfLifeDays);
-        list.push({
-          batchId: `${del.id}-b${idx + 1}`,
-          deliveryId: del.id,
-          deliveryNumber: del.deliveryNumber,
-          productId: item.productId,
-          productName: item.productName,
-          quantity: item.quantity,
-          receivedAt: del.createdAt,
-          shelfLifeDays: item.shelfLifeDays,
-          expiresAt,
-        });
-      });
-    }
-    return list.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
-  }, [deliveries]);
-
-  const stockSummary = useMemo<StockSummaryRow[]>(() => {
-    const map = new Map<string, StockSummaryRow>();
-
-    for (const batch of batches) {
-      const current = map.get(batch.productId);
-      if (!current) {
-        map.set(batch.productId, {
-          productId: batch.productId,
-          productName: batch.productName,
-          totalQuantity: batch.quantity,
-          batchesCount: 1,
-          nearestExpiresAt: batch.expiresAt,
-        });
-      } else {
-        current.totalQuantity += batch.quantity;
-        current.batchesCount += 1;
-        if (batch.expiresAt < current.nearestExpiresAt) {
-          current.nearestExpiresAt = batch.expiresAt;
-        }
-      }
-    }
-
-    return Array.from(map.values());
-  }, [batches]);
+  const activeBatches = batches.filter((b) => b.quantity > 0);
 
   return (
     <VStack gap={6} align="stretch">
@@ -167,7 +108,7 @@ export function DeliveriesPage() {
               Поставок: {deliveries.length}
             </Badge>
             <Badge colorPalette="purple" variant="subtle">
-              Партий: {batches.length}
+              Активных партий: {activeBatches.length}
             </Badge>
           </HStack>
         </Flex>
@@ -390,13 +331,13 @@ export function DeliveriesPage() {
                   <tr>
                     <th>Поставка</th>
                     <th>Продукт</th>
-                    <th>Кол-во</th>
+                    <th>Остаток</th>
                     <th>Годен до</th>
                     <th>Осталось</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {batches.map((b) => {
+                  {activeBatches.map((b) => {
                     const daysLeft = getDaysLeft(b.expiresAt);
                     return (
                       <tr key={b.batchId}>
