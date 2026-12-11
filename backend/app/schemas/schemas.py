@@ -177,3 +177,64 @@ class HotOfferResponse(BaseModel):
     recommendation_reason: str
     reasons: list[str]
     expiring_ingredients: list[HotOfferIngredientDetail]
+    
+    
+class ProductWriteOffStat(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    written_off_batches_count: int
+    total_written_off_quantity: float
+    total_supplied_quantity: float
+    loss_percentage: float
+
+
+class WriteOffEventItem(BaseModel):
+    movement_id: int
+    batch_id: int
+    supply_number: str
+    product_name: str
+    quantity: float
+    unit: str
+    created_at: datetime
+
+
+class WriteOffAnalyticsResponse(BaseModel):
+    total_written_off_batches: int
+    total_written_off_events: int
+    by_product: list[ProductWriteOffStat]
+    recent_write_offs: list[WriteOffEventItem]
+
+
+class ProductDeficitStat(BaseModel):
+    product_id: int
+    product_name: str
+    unit: str
+    available_quantity: float
+    min_stock_threshold: float
+    deficit_gap: float
+    coverage_ratio: float
+    total_consumed_quantity: float
+    dependent_dishes_count: int
+    dependent_dishes: list[str]
+    deficit_score: float
+    status: str
+
+
+class StoplistForecastItem(BaseModel):
+    dish_id: int
+    dish_name: str
+    is_currently_available: bool
+    max_portions: int
+    limiting_product_id: int | None = None
+    limiting_product_name: str | None = None
+    estimated_hours_until_stoplist: float | None = None
+    trigger_factor: str
+    risk_level: str
+    reason: str
+
+
+class SimulatorActionResponse(BaseModel):
+    action: str
+    details: str
+    created_entities: dict[str, int | str]
