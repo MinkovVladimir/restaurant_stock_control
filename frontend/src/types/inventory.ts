@@ -1,6 +1,14 @@
+export type ProductOption = {
+  id: number;
+  name: string;
+  unit: string;
+  minStockThreshold: number;
+};
+
 export type DeliveryItemInput = {
   productId: string;
   productName: string;
+  unit?: string;
   quantity: number;
   shelfLifeDays: number;
   expiresAt?: string;
@@ -19,15 +27,19 @@ export type ProductBatch = {
   deliveryNumber: string;
   productId: string;
   productName: string;
+  unit: string;
   quantity: number;
   receivedAt: string;
   shelfLifeDays: number;
   expiresAt: string;
+  remainingHours: number;
+  status: string;
 };
 
 export type StockSummaryRow = {
   productId: string;
   productName: string;
+  unit: string;
   totalQuantity: number;
   batchesCount: number;
   nearestExpiresAt: string;
@@ -36,6 +48,7 @@ export type StockSummaryRow = {
 export type DishIngredient = {
   productId: string;
   productName: string;
+  unit: string;
   amountPerPortion: number;
 };
 

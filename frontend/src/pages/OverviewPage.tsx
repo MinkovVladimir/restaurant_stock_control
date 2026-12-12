@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Box, Heading, Text, SimpleGrid, Button, HStack, VStack, Badge, Flex } from '@chakra-ui/react';
 import { Link } from 'react-router-dom';
 import { useInventory } from '../context/InventoryContext';
@@ -41,11 +42,20 @@ const stations = [
 ];
 
 export function OverviewPage() {
-  const { batches, menuAvailability, orders } = useInventory();
+  const { batches, menuAvailability, orders, loading, error, seedDemo } = useInventory();
+  const [seedMessage, setSeedMessage] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
 
   const activeBatchesCount = batches.filter((b) => b.quantity > 0).length;
   const availableDishesCount = menuAvailability.filter((m) => m.isAvailable).length;
   const stopListCount = menuAvailability.filter((m) => !m.isAvailable).length;
+
+  const handleSeedDemo = async () => {
+    setSeeding(true);
+    const res = await seedDemo();
+    setSeeding(false);
+    setSeedMessage(res.message);
+  };
 
   return (
     <VStack gap={6} align="stretch">
@@ -76,6 +86,16 @@ export function OverviewPage() {
           </Box>
 
           <HStack gap={3} wrap="wrap">
+            {!loading && !error && menuAvailability.length === 0 && batches.length === 0 && (
+              <Button
+                className="action-secondary-btn"
+                variant="outline"
+                onClick={handleSeedDemo}
+                disabled={seeding}
+              >
+                {seeding ? 'Загрузка...' : 'Загрузить демо-данные'}
+              </Button>
+            )}
             <Button asChild className="action-primary-btn">
               <Link to="/orders">Принять заказ</Link>
             </Button>
@@ -84,6 +104,17 @@ export function OverviewPage() {
             </Button>
           </HStack>
         </Flex>
+
+        {error && (
+          <Text fontSize="sm" color="#fda4af" mt={4}>
+            Ошибка подключения к серверу: {error}
+          </Text>
+        )}
+        {seedMessage && (
+          <Text fontSize="sm" color="#6ee7b7" mt={4}>
+            {seedMessage}
+          </Text>
+        )}
 
         <SimpleGrid columns={{ base: 2, md: 4 }} gap={3} mt={6}>
           <Box className="kpi-tile">

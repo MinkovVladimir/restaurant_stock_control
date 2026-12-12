@@ -1,6 +1,23 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
-import { initialDeliveries } from '../data/mockDeliveries';
-import { restaurantMenu } from '../data/mockMenu';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createOrder,
+  createProduct,
+  createSupply,
+  fetchBatches,
+  fetchDishes,
+  fetchHotOffers,
+  fetchOrders,
+  fetchProducts,
+  fetchSupplies,
+  fetchWriteOffAnalytics,
+  seedDemoData,
+  type ApiBatch,
+  type ApiDish,
+  type ApiHotOffer,
+  type ApiOrder,
+  type ApiSupply,
+  type ApiWriteOffAnalytics,
+} from '../api/client';
 import type {
   DeliveryItemInput,
   DeliveryRecord,
@@ -8,41 +25,9 @@ import type {
   OrderItem,
   OrderRecord,
   ProductBatch,
+  ProductOption,
   StockSummaryRow,
-  WriteOffLog,
 } from '../types/inventory';
-
-function calcExpiresAt(createdAt: string, shelfLifeDays: number): string {
-  const base = createdAt ? new Date(createdAt) : new Date();
-  if (Number.isNaN(base.getTime())) {
-    const fallback = new Date();
-    fallback.setDate(fallback.getDate() + Math.max(1, shelfLifeDays));
-    return fallback.toISOString().slice(0, 10);
-  }
-  base.setDate(base.getDate() + Math.max(1, shelfLifeDays));
-  return base.toISOString().slice(0, 10);
-}
-
-function buildInitialBatches(deliveries: DeliveryRecord[]): ProductBatch[] {
-  const list: ProductBatch[] = [];
-  for (const del of deliveries) {
-    del.items.forEach((item, idx) => {
-      const expiresAt = item.expiresAt || calcExpiresAt(del.createdAt, item.shelfLifeDays);
-      list.push({
-        batchId: `${del.id}-b${idx + 1}`,
-        deliveryId: del.id,
-        deliveryNumber: del.deliveryNumber,
-        productId: item.productId,
-        productName: item.productName,
-        quantity: Number(item.quantity.toFixed(3)),
-        receivedAt: del.createdAt,
-        shelfLifeDays: item.shelfLifeDays,
-        expiresAt,
-      });
-    });
-  }
-  return list.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
-}
 
 export type DishAvailability = {
   dish: Dish;
@@ -52,23 +37,176 @@ export type DishAvailability = {
 };
 
 type InventoryContextValue = {
+  products: ProductOption[];
   deliveries: DeliveryRecord[];
   batches: ProductBatch[];
   stockSummary: StockSummaryRow[];
   menuAvailability: DishAvailability[];
   orders: OrderRecord[];
-  addDelivery: (deliveryNumber: string, createdAt: string, items: DeliveryItemInput[]) => DeliveryRecord;
-  placeOrder: (tableNumber: string, items: OrderItem[]) => { ok: boolean; message: string };
+  hotOffers: ApiHotOffer[];
+  writeOffAnalytics: ApiWriteOffAnalytics | null;
+  loading: boolean;
+  error: string | null;
+  refreshAll: () => Promise<void>;
+  seedDemo: () => Promise<{ ok: boolean; message: string }>;
+  addDelivery: (
+    deliveryNumber: string,
+    createdAt: string,
+    items: DeliveryItemInput[]
+  ) => Promise<{ ok: boolean; message: string; delivery?: DeliveryRecord }>;
+  placeOrder: (
+    tableNumber: string,
+    items: OrderItem[]
+  ) => Promise<{ ok: boolean; message: string }>;
 };
 
 const InventoryContext = createContext<InventoryContextValue | null>(null);
 
+function toIsoDate(dateStr: string): string {
+  return dateStr ? dateStr.slice(0, 10) : new Date().toISOString().slice(0, 10);
+}
+
+function formatTimeRu(isoStr: string): string {
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return isoStr;
+  return dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function mapBatch(b: ApiBatch): ProductBatch {
+  return {
+    batchId: String(b.id),
+    deliveryId: String(b.supply_id),
+    deliveryNumber: b.supply_number,
+    productId: String(b.product_id),
+    productName: b.product_name,
+    unit: b.unit,
+    quantity: Number(b.remaining_quantity.toFixed(3)),
+    receivedAt: toIsoDate(b.created_at),
+    shelfLifeDays: Math.max(1, Math.round(b.shelf_life_hours / 24)),
+    expiresAt: toIsoDate(b.expires_at),
+    remainingHours: b.remaining_hours,
+    status: b.status,
+  };
+}
+
+function mapSupply(s: ApiSupply): DeliveryRecord {
+  return {
+    id: String(s.id),
+    deliveryNumber: s.supply_number,
+    createdAt: toIsoDate(s.created_at),
+    items: s.batches.map((b) => ({
+      productId: String(b.product_id),
+      productName: b.product_name,
+      unit: b.unit,
+      quantity: Number(b.initial_quantity.toFixed(3)),
+      shelfLifeDays: Math.max(1, Math.round(b.shelf_life_hours / 24)),
+      expiresAt: toIsoDate(b.expires_at),
+    })),
+  };
+}
+
+function mapDishAvailability(d: ApiDish): DishAvailability {
+  return {
+    dish: {
+      id: String(d.id),
+      name: d.name,
+      category: 'Основное меню',
+      price: d.price,
+      ingredients: d.ingredients.map((ing) => ({
+        productId: String(ing.product_id),
+        productName: `${ing.product_name} (${ing.unit})`,
+        unit: ing.unit,
+        amountPerPortion: ing.quantity_required,
+      })),
+    },
+    isAvailable: d.is_available,
+    maxPortions: d.max_portions,
+    missingIngredients: d.missing_ingredients,
+  };
+}
+
+function mapOrder(ord: ApiOrder): OrderRecord {
+  return {
+    id: String(ord.id),
+    orderNumber: ord.order_number,
+    tableNumber: ord.status === 'completed' ? 'Оформлен' : ord.status,
+    createdAt: formatTimeRu(ord.created_at),
+    items: ord.items.map((item) => ({
+      dishId: String(item.dish_id),
+      dishName: item.dish_name,
+      portions: item.quantity,
+      pricePerPortion: item.price_per_unit,
+    })),
+    totalAmount: ord.total_price,
+    writeOffs: [],
+  };
+}
+
 export function InventoryProvider({ children }: { children: React.ReactNode }) {
-  const [deliveries, setDeliveries] = useState<DeliveryRecord[]>(initialDeliveries);
-  const [batches, setBatches] = useState<ProductBatch[]>(() =>
-    buildInitialBatches(initialDeliveries)
-  );
+  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
+  const [batches, setBatches] = useState<ProductBatch[]>([]);
+  const [menuAvailability, setMenuAvailability] = useState<DishAvailability[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [hotOffers, setHotOffers] = useState<ApiHotOffer[]>([]);
+  const [writeOffAnalytics, setWriteOffAnalytics] = useState<ApiWriteOffAnalytics | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      setError(null);
+      const [
+        apiProducts,
+        apiSupplies,
+        apiBatches,
+        apiDishes,
+        apiOrders,
+        apiHotOffers,
+        apiWriteOffs,
+      ] = await Promise.all([
+        fetchProducts(),
+        fetchSupplies(),
+        fetchBatches(),
+        fetchDishes(),
+        fetchOrders(),
+        fetchHotOffers(96),
+        fetchWriteOffAnalytics(),
+      ]);
+
+      setProducts(
+        apiProducts.map((p) => ({
+          id: p.id,
+          name: p.name,
+          unit: p.unit,
+          minStockThreshold: p.min_stock_threshold,
+        }))
+      );
+      setDeliveries(apiSupplies.map(mapSupply));
+      setBatches(
+        apiBatches
+          .filter((b) => !b.is_written_off && b.remaining_quantity > 0)
+          .map(mapBatch)
+          .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+      );
+      setMenuAvailability(apiDishes.map(mapDishAvailability));
+      setOrders(apiOrders.map(mapOrder));
+      setHotOffers(apiHotOffers);
+      setWriteOffAnalytics(apiWriteOffs);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Не удалось загрузить данные с сервера. Проверьте, запущен ли backend.';
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
 
   const stockSummary = useMemo<StockSummaryRow[]>(() => {
     const map = new Map<string, StockSummaryRow>();
@@ -80,6 +218,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         map.set(batch.productId, {
           productId: batch.productId,
           productName: batch.productName,
+          unit: batch.unit,
           totalQuantity: Number(batch.quantity.toFixed(3)),
           batchesCount: 1,
           nearestExpiresAt: batch.expiresAt,
@@ -96,174 +235,151 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     return Array.from(map.values());
   }, [batches]);
 
-  const stockByProduct = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const row of stockSummary) {
-      map.set(row.productId, row.totalQuantity);
-    }
-    return map;
-  }, [stockSummary]);
-
-  const menuAvailability = useMemo<DishAvailability[]>(() => {
-    return restaurantMenu.map((dish) => {
-      let maxPortions = Infinity;
-      const missingIngredients: string[] = [];
-
-      for (const ing of dish.ingredients) {
-        const availableQty = stockByProduct.get(ing.productId) ?? 0;
-        const possible = Math.floor(availableQty / ing.amountPerPortion);
-        if (possible < maxPortions) {
-          maxPortions = possible;
-        }
-        if (availableQty < ing.amountPerPortion) {
-          missingIngredients.push(
-            `${ing.productName} (нужно ${ing.amountPerPortion}, на складе ${availableQty})`
-          );
-        }
-      }
-
-      const safeMax = Number.isFinite(maxPortions) ? Math.max(0, maxPortions) : 0;
+  const seedDemo = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const res = await seedDemoData();
+      await refreshAll();
+      return { ok: true, message: res.details };
+    } catch (err) {
       return {
-        dish,
-        isAvailable: safeMax > 0,
-        maxPortions: safeMax,
-        missingIngredients,
+        ok: false,
+        message: err instanceof Error ? err.message : 'Не удалось загрузить демо-данные.',
       };
-    });
-  }, [stockByProduct]);
-
-  const addDelivery = (
-    deliveryNumber: string,
-    createdAt: string,
-    items: DeliveryItemInput[]
-  ): DeliveryRecord => {
-    const id = `del-${Date.now()}`;
-    const normalizedItems = items.map((item) => ({
-      ...item,
-      expiresAt: item.expiresAt || calcExpiresAt(createdAt, item.shelfLifeDays),
-    }));
-
-    const newDelivery: DeliveryRecord = {
-      id,
-      deliveryNumber,
-      createdAt,
-      items: normalizedItems,
-    };
-
-    const newBatches: ProductBatch[] = normalizedItems.map((item, idx) => ({
-      batchId: `${id}-b${idx + 1}`,
-      deliveryId: id,
-      deliveryNumber,
-      productId: item.productId,
-      productName: item.productName,
-      quantity: Number(item.quantity.toFixed(3)),
-      receivedAt: createdAt,
-      shelfLifeDays: item.shelfLifeDays,
-      expiresAt: item.expiresAt!,
-    }));
-
-    setDeliveries((prev) => [newDelivery, ...prev]);
-    setBatches((prev) =>
-      [...prev, ...newBatches].sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
-    );
-
-    return newDelivery;
-  };
-
-  const placeOrder = (
-    tableNumber: string,
-    items: OrderItem[]
-  ): { ok: boolean; message: string } => {
-    if (items.length === 0) {
-      return { ok: false, message: 'Добавьте хотя бы одно блюдо в заказ.' };
     }
+  }, [refreshAll]);
 
-    // 1. Считаем суммарную потребность по каждому продукту
-    const requiredByProduct = new Map<string, { name: string; needed: number }>();
-    for (const item of items) {
-      const dish = restaurantMenu.find((d) => d.id === item.dishId);
-      if (!dish) continue;
-      for (const ing of dish.ingredients) {
-        const prev = requiredByProduct.get(ing.productId);
-        const addQty = ing.amountPerPortion * item.portions;
-        if (!prev) {
-          requiredByProduct.set(ing.productId, {
-            name: ing.productName,
-            needed: Number(addQty.toFixed(3)),
+  const addDelivery = useCallback(
+    async (
+      deliveryNumber: string,
+      _createdAt: string,
+      items: DeliveryItemInput[]
+    ): Promise<{ ok: boolean; message: string; delivery?: DeliveryRecord }> => {
+      try {
+        const knownById = new Map(products.map((p) => [p.id, p]));
+        const knownByName = new Map(
+          products.map((p) => [p.name.trim().toLowerCase(), p])
+        );
+
+        const resolvedItems: {
+          product_id: number;
+          quantity: number;
+          shelf_life_hours: number;
+        }[] = [];
+
+        for (const item of items) {
+          const parsedId = Number(item.productId);
+          let targetProductId: number | null =
+            Number.isInteger(parsedId) && knownById.has(parsedId) ? parsedId : null;
+
+          if (targetProductId === null) {
+            const byName = knownByName.get(item.productName.trim().toLowerCase());
+            if (byName) {
+              targetProductId = byName.id;
+            } else {
+              const created = await createProduct({
+                name: item.productName.trim(),
+                unit: (item.unit ?? 'г').trim() || 'г',
+                min_stock_threshold: 0,
+              });
+              targetProductId = created.id;
+              knownById.set(created.id, {
+                id: created.id,
+                name: created.name,
+                unit: created.unit,
+                minStockThreshold: created.min_stock_threshold,
+              });
+              knownByName.set(created.name.trim().toLowerCase(), {
+                id: created.id,
+                name: created.name,
+                unit: created.unit,
+                minStockThreshold: created.min_stock_threshold,
+              });
+            }
+          }
+
+          resolvedItems.push({
+            product_id: targetProductId,
+            quantity: Number(item.quantity),
+            shelf_life_hours: Math.max(1, Math.round(item.shelfLifeDays * 24)),
           });
-        } else {
-          prev.needed = Number((prev.needed + addQty).toFixed(3));
         }
-      }
-    }
 
-    // 2. Проверяем, хватает ли продуктов на складе
-    for (const [prodId, req] of requiredByProduct.entries()) {
-      const available = stockByProduct.get(prodId) ?? 0;
-      if (available + 1e-6 < req.needed) {
+        const createdSupply = await createSupply({
+          supply_number: deliveryNumber,
+          items: resolvedItems,
+        });
+
+        await refreshAll();
+
+        const mapped = mapSupply(createdSupply);
+        return {
+          ok: true,
+          message: `Поставка ${mapped.deliveryNumber} принята, партии зарегистрированы.`,
+          delivery: mapped,
+        };
+      } catch (err) {
         return {
           ok: false,
-          message: `Недостаточно продукта «${req.name}»: требуется ${req.needed}, доступно ${available}. Блюдо переведено в стоп-лист.`,
+          message:
+            err instanceof Error ? err.message : 'Не удалось зарегистрировать поставку.',
         };
       }
-    }
+    },
+    [products, refreshAll]
+  );
 
-    // 3. Списываем продукты со склада по принципу FEFO (раньше истекает -> списывается первым)
-    const writeOffs: WriteOffLog[] = [];
-    const updatedBatches = batches.map((b) => ({ ...b }));
-
-    for (const [prodId, req] of requiredByProduct.entries()) {
-      let remaining = req.needed;
-      for (const batch of updatedBatches) {
-        if (remaining <= 1e-6) break;
-        if (batch.productId !== prodId || batch.quantity <= 0) continue;
-
-        const deduct = Math.min(batch.quantity, remaining);
-        batch.quantity = Number((batch.quantity - deduct).toFixed(3));
-        remaining = Number((remaining - deduct).toFixed(3));
-
-        writeOffs.push({
-          batchId: batch.batchId,
-          deliveryNumber: batch.deliveryNumber,
-          productName: batch.productName,
-          quantityDeducted: Number(deduct.toFixed(3)),
-          expiresAt: batch.expiresAt,
-        });
+  const placeOrder = useCallback(
+    async (
+      tableNumber: string,
+      items: OrderItem[]
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (items.length === 0) {
+        return { ok: false, message: 'Добавьте хотя бы одно блюдо в заказ.' };
       }
-    }
 
-    const totalAmount = items.reduce(
-      (sum, item) => sum + item.pricePerPortion * item.portions,
-      0
-    );
+      const suffix = tableNumber.trim() ? ` • ${tableNumber.trim()}` : '';
+      const orderNumber = `ORD-${Math.floor(1000 + Math.random() * 9000)}${suffix}`;
 
-    const newOrder: OrderRecord = {
-      id: `ord-${Date.now()}`,
-      orderNumber: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,
-      tableNumber: tableNumber.trim() || 'Зал • Стол №1',
-      createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
-      items,
-      totalAmount,
-      writeOffs,
-    };
+      try {
+        const created = await createOrder({
+          order_number: orderNumber,
+          items: items.map((item) => ({
+            dish_id: Number(item.dishId),
+            quantity: item.portions,
+          })),
+        });
 
-    setBatches(updatedBatches);
-    setOrders((prev) => [newOrder, ...prev]);
+        await refreshAll();
 
-    return {
-      ok: true,
-      message: `Заказ ${newOrder.orderNumber} оформлен! Продукты списаны по партиям с ближайшим сроком годности.`,
-    };
-  };
+        return {
+          ok: true,
+          message: `Заказ ${created.order_number} оформлен! Продукты списаны по партиям с ближайшим сроком годности.`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Не удалось оформить заказ.',
+        };
+      }
+    },
+    [refreshAll]
+  );
 
   return (
     <InventoryContext.Provider
       value={{
+        products,
         deliveries,
         batches,
         stockSummary,
         menuAvailability,
         orders,
+        hotOffers,
+        writeOffAnalytics,
+        loading,
+        error,
+        refreshAll,
+        seedDemo,
         addDelivery,
         placeOrder,
       }}

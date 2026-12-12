@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Heading,
@@ -34,37 +34,61 @@ function getDaysLeft(expiresAt: string): number {
 
 export function DeliveriesPage() {
   const todayStr = new Date().toISOString().slice(0, 10);
-  const { deliveries, batches, stockSummary, addDelivery } = useInventory();
+  const { products, deliveries, batches, stockSummary, addDelivery } = useInventory();
 
-  const [deliveryNumber, setDeliveryNumber] = useState('SUP-2026-049');
+  const [deliveryNumber, setDeliveryNumber] = useState(
+    () => `SUP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`
+  );
   const [createdAt, setCreatedAt] = useState(todayStr);
 
-  const [draftItems, setDraftItems] = useState<DeliveryItemInput[]>([
-    {
-      productId: 'prod-truffle',
-      productName: 'Трюфельная паста (кг)',
-      quantity: 1.5,
-      shelfLifeDays: 10,
-    },
-  ]);
+  const [draftItems, setDraftItems] = useState<DeliveryItemInput[]>([]);
 
-  const [productId, setProductId] = useState('prod-salmon');
-  const [productName, setProductName] = useState('Филе лосося охлаждённое (кг)');
-  const [quantity, setQuantity] = useState(5);
+  const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [productName, setProductName] = useState('');
+  const [unit, setUnit] = useState('г');
+  const [quantity, setQuantity] = useState(500);
   const [shelfLifeDays, setShelfLifeDays] = useState(4);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (products.length > 0 && !selectedProductId && !productName) {
+      const first = products[0];
+      setSelectedProductId(String(first.id));
+      setProductName(first.name);
+      setUnit(first.unit);
+    }
+  }, [products, selectedProductId, productName]);
+
+  const handleSelectProduct = (val: string) => {
+    setSelectedProductId(val);
+    if (val === 'new') {
+      setProductName('');
+      setUnit('г');
+      return;
+    }
+    const found = products.find((p) => String(p.id) === val);
+    if (found) {
+      setProductName(found.name);
+      setUnit(found.unit);
+    }
+  };
 
   const handleAddDraftItem = () => {
-    if (!productId.trim() || !productName.trim() || quantity <= 0 || shelfLifeDays <= 0) {
-      setStatusMessage('Заполните ID, название, количество (> 0) и срок годности в днях (> 0).');
+    if (!productName.trim() || quantity <= 0 || shelfLifeDays <= 0) {
+      setStatusMessage({
+        ok: false,
+        text: 'Укажите продукт, количество (> 0) и срок годности в днях (> 0).',
+      });
       return;
     }
 
     setDraftItems((prev) => [
       ...prev,
       {
-        productId: productId.trim(),
+        productId: selectedProductId && selectedProductId !== 'new' ? selectedProductId : '',
         productName: productName.trim(),
+        unit: unit.trim() || 'г',
         quantity: Number(quantity),
         shelfLifeDays: Number(shelfLifeDays),
       },
@@ -76,17 +100,26 @@ export function DeliveriesPage() {
     setDraftItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleCreateDelivery = (e: React.FormEvent) => {
+  const handleCreateDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryNumber.trim() || draftItems.length === 0) {
-      setStatusMessage('Укажите номер поставки и добавьте хотя бы один продукт.');
+      setStatusMessage({
+        ok: false,
+        text: 'Укажите номер поставки и добавьте хотя бы один продукт.',
+      });
       return;
     }
 
-    const created = addDelivery(deliveryNumber.trim(), createdAt || todayStr, draftItems);
-    setDraftItems([]);
-    setDeliveryNumber(`SUP-2026-${Math.floor(100 + Math.random() * 899)}`);
-    setStatusMessage(`Поставка ${created.deliveryNumber} принята, партии зарегистрированы.`);
+    setSubmitting(true);
+    const res = await addDelivery(deliveryNumber.trim(), createdAt || todayStr, draftItems);
+    setSubmitting(false);
+    setStatusMessage({ ok: res.ok, text: res.message });
+    if (res.ok) {
+      setDraftItems([]);
+      setDeliveryNumber(
+        `SUP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`
+      );
+    }
   };
 
   const activeBatches = batches.filter((b) => b.quantity > 0);
@@ -162,15 +195,21 @@ export function DeliveriesPage() {
             <SimpleGrid columns={{ base: 1, sm: 2 }} gap={3} mb={3}>
               <Box>
                 <Text fontSize="xs" color="gray.400" mb={1}>
-                  ID продукта
+                  Продукт из каталога
                 </Text>
-                <input
-                  type="text"
+                <select
                   className="dark-input"
                   style={{ width: '100%' }}
-                  value={productId}
-                  onChange={(e) => setProductId(e.target.value)}
-                />
+                  value={selectedProductId || 'new'}
+                  onChange={(e) => handleSelectProduct(e.target.value)}
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name} ({p.unit})
+                    </option>
+                  ))}
+                  <option value="new">+ Новый продукт</option>
+                </select>
               </Box>
               <Box>
                 <Text fontSize="xs" color="gray.400" mb={1}>
@@ -181,12 +220,20 @@ export function DeliveriesPage() {
                   className="dark-input"
                   style={{ width: '100%' }}
                   value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
+                  onChange={(e) => {
+                    setProductName(e.target.value);
+                    const match = products.find(
+                      (p) => p.name.trim().toLowerCase() === e.target.value.trim().toLowerCase()
+                    );
+                    setSelectedProductId(match ? String(match.id) : 'new');
+                    if (match) setUnit(match.unit);
+                  }}
+                  placeholder="Например, Лосось филе"
                 />
               </Box>
               <Box>
                 <Text fontSize="xs" color="gray.400" mb={1}>
-                  Количество
+                  Количество ({unit || 'ед.'})
                 </Text>
                 <input
                   type="number"
@@ -247,10 +294,10 @@ export function DeliveriesPage() {
                 >
                   <Box>
                     <Text fontSize="sm" fontWeight="600" color="gray.100">
-                      {item.productName} ({item.productId})
+                      {item.productName} {item.productId ? `(ID: ${item.productId})` : '(новый)'}
                     </Text>
                     <Text fontSize="xs" color="gray.400">
-                      Кол-во: {item.quantity} • Срок: {item.shelfLifeDays} дн. (годен до{' '}
+                      Кол-во: {item.quantity} {item.unit || ''} • Срок: {item.shelfLifeDays} дн. (годен до{' '}
                       {calcExpiresAt(createdAt || todayStr, item.shelfLifeDays)})
                     </Text>
                   </Box>
@@ -269,13 +316,13 @@ export function DeliveriesPage() {
           </VStack>
 
           {statusMessage && (
-            <Text fontSize="sm" color="#6ee7b7" mb={3}>
-              {statusMessage}
+            <Text fontSize="sm" color={statusMessage.ok ? '#6ee7b7' : '#fda4af'} mb={3}>
+              {statusMessage.text}
             </Text>
           )}
 
-          <Button type="submit" className="action-primary-btn" width="100%">
-            Зарегистрировать поставку
+          <Button type="submit" className="action-primary-btn" width="100%" disabled={submitting}>
+            {submitting ? 'Регистрация...' : 'Зарегистрировать поставку'}
           </Button>
         </Box>
 
@@ -308,7 +355,7 @@ export function DeliveriesPage() {
                       </td>
                       <td>
                         <Text fontWeight="600" color="#6ee7b7">
-                          {row.totalQuantity}
+                          {row.totalQuantity} {row.unit}
                         </Text>
                       </td>
                       <td>{row.batchesCount}</td>
@@ -350,7 +397,9 @@ export function DeliveriesPage() {
                           </Text>
                         </td>
                         <td>{b.productName}</td>
-                        <td>{b.quantity}</td>
+                        <td>
+                          {b.quantity} {b.unit}
+                        </td>
                         <td>{b.expiresAt}</td>
                         <td>
                           <Badge

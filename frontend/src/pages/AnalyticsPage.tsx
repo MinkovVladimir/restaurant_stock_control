@@ -10,10 +10,9 @@ import {
   Flex,
 } from '@chakra-ui/react';
 import { useInventory } from '../context/InventoryContext';
-import { restaurantMenu } from '../data/mockMenu';
 
 export function AnalyticsPage() {
-  const { batches, stockSummary, menuAvailability, orders } = useInventory();
+  const { batches, stockSummary, menuAvailability, orders, writeOffAnalytics } = useInventory();
 
   const totalRevenue = useMemo(
     () => orders.reduce((sum, ord) => sum + ord.totalAmount, 0),
@@ -21,8 +20,8 @@ export function AnalyticsPage() {
   );
 
   const totalWriteOffsCount = useMemo(
-    () => orders.reduce((sum, ord) => sum + ord.writeOffs.length, 0),
-    [orders]
+    () => writeOffAnalytics?.total_written_off_events ?? 0,
+    [writeOffAnalytics]
   );
 
   const activeBatchesCount = useMemo(
@@ -41,10 +40,10 @@ export function AnalyticsPage() {
       { dishId: string; dishName: string; portionsSold: number; revenue: number }
     >();
 
-    for (const dish of restaurantMenu) {
-      map.set(dish.id, {
-        dishId: dish.id,
-        dishName: dish.name,
+    for (const entry of menuAvailability) {
+      map.set(entry.dish.id, {
+        dishId: entry.dish.id,
+        dishName: entry.dish.name,
         portionsSold: 0,
         revenue: 0,
       });
@@ -56,37 +55,28 @@ export function AnalyticsPage() {
         if (cur) {
           cur.portionsSold += item.portions;
           cur.revenue += item.portions * item.pricePerPortion;
+        } else {
+          map.set(item.dishId, {
+            dishId: item.dishId,
+            dishName: item.dishName,
+            portionsSold: item.portions,
+            revenue: item.portions * item.pricePerPortion,
+          });
         }
       }
     }
 
     return Array.from(map.values()).sort((a, b) => b.portionsSold - a.portionsSold);
-  }, [orders]);
+  }, [menuAvailability, orders]);
 
   const productWriteOffStats = useMemo(() => {
-    const map = new Map<
-      string,
-      { productName: string; totalDeducted: number; operations: number }
-    >();
-
-    for (const ord of orders) {
-      for (const w of ord.writeOffs) {
-        const prev = map.get(w.productName);
-        if (!prev) {
-          map.set(w.productName, {
-            productName: w.productName,
-            totalDeducted: Number(w.quantityDeducted.toFixed(3)),
-            operations: 1,
-          });
-        } else {
-          prev.totalDeducted = Number((prev.totalDeducted + w.quantityDeducted).toFixed(3));
-          prev.operations += 1;
-        }
-      }
-    }
-
-    return Array.from(map.values()).sort((a, b) => b.totalDeducted - a.totalDeducted);
-  }, [orders]);
+    if (!writeOffAnalytics) return [];
+    return writeOffAnalytics.by_product.map((p) => ({
+      productName: `${p.product_name} (${p.unit})`,
+      totalDeducted: p.total_written_off_quantity,
+      operations: p.written_off_batches_count,
+    }));
+  }, [writeOffAnalytics]);
 
   return (
     <VStack gap={6} align="stretch">

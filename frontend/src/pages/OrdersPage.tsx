@@ -18,6 +18,7 @@ export function OrdersPage() {
 
   const [tableNumber, setTableNumber] = useState('Зал • Стол №4');
   const [cart, setCart] = useState<OrderItem[]>([]);
+  const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const stopListCount = menuAvailability.filter((m) => !m.isAvailable).length;
@@ -59,9 +60,11 @@ export function OrdersPage() {
     setCart((prev) => prev.filter((item) => item.dishId !== dishId));
   };
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const handleConfirmOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = placeOrder(tableNumber, cart);
+    setSubmitting(true);
+    const res = await placeOrder(tableNumber, cart);
+    setSubmitting(false);
     setFeedback({ ok: res.ok, text: res.message });
     if (res.ok) {
       setCart([]);
@@ -251,8 +254,8 @@ export function OrdersPage() {
               </Text>
             )}
 
-            <Button type="submit" className="action-primary-btn" width="100%">
-              Подтвердить заказ и списать продукты
+            <Button type="submit" className="action-primary-btn" width="100%" disabled={submitting}>
+              {submitting ? 'Оформление...' : 'Подтвердить заказ и списать продукты'}
             </Button>
           </Box>
 
@@ -284,19 +287,21 @@ export function OrdersPage() {
                         {ord.totalAmount} ₽ ({ord.createdAt})
                       </Text>
                     </Flex>
-                    <Text fontSize="xs" color="gray.400" mb={2}>
+                    <Text fontSize="xs" color="gray.400" mb={ord.writeOffs.length > 0 ? 2 : 0}>
                       Блюда: {ord.items.map((i) => `${i.dishName} ×${i.portions}`).join(', ')}
                     </Text>
-                    <Box pl={2} borderLeftWidth="2px" borderColor="#10b981">
-                      <Text fontSize="11px" color="gray.400" mb={1}>
-                        Списано со склада:
-                      </Text>
-                      {ord.writeOffs.map((w, idx) => (
-                        <Text key={`${w.batchId}-${idx}`} fontSize="11px" color="gray.300">
-                          • {w.productName}: −{w.quantityDeducted} (партия {w.deliveryNumber}, годен до {w.expiresAt})
+                    {ord.writeOffs.length > 0 && (
+                      <Box pl={2} borderLeftWidth="2px" borderColor="#10b981">
+                        <Text fontSize="11px" color="gray.400" mb={1}>
+                          Списано со склада:
                         </Text>
-                      ))}
-                    </Box>
+                        {ord.writeOffs.map((w, idx) => (
+                          <Text key={`${w.batchId}-${idx}`} fontSize="11px" color="gray.300">
+                            • {w.productName}: −{w.quantityDeducted} (партия {w.deliveryNumber}, годен до {w.expiresAt})
+                          </Text>
+                        ))}
+                      </Box>
+                    )}
                   </Box>
                 ))}
               </VStack>
